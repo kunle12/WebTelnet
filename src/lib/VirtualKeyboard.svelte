@@ -15,7 +15,18 @@
     return /^[a-z]$/.test(key);
   }
 
+  const shiftMap = {
+    '1': '!', '2': '@', '3': '#', '4': '$', '5': '%',
+    '6': '^', '7': '&', '8': '*', '9': '(', '0': ')',
+    '-': '_', '=': '+',
+    ';': ':', "'": '"', '/': '?', '\\': '|', ',': '<', '.': '>',
+    '[': '{', ']': '}'
+  };
+
   function getKeyLabel(key, label) {
+    if (shiftActive && shiftMap[key]) {
+      return shiftMap[key];
+    }
     if ((shiftActive || capsLockActive) && isLetter(key)) {
       return label.toUpperCase();
     }
@@ -36,8 +47,8 @@
     if (!key || !onKeyPress) return;
 
     const shouldUppercase = (shiftActive || capsLockActive) && isLetter(key);
-    const shouldResetShift = shiftActive && isLetter(key);
-    const finalKey = shouldUppercase ? key.toUpperCase() : key;
+    const shouldResetShift = shiftActive && (isLetter(key) || shiftMap[key]);
+    const finalKey = shiftActive && shiftMap[key] ? shiftMap[key] : (shouldUppercase ? key.toUpperCase() : key);
 
     onKeyPress({ key: finalKey });
 
