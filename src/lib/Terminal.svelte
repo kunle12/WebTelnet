@@ -37,10 +37,24 @@
 
   let currentTheme = $derived(themes[theme] || themes.dark);
 
-  // Strip ANSI escape sequences from display
-  function stripAnsi(str) {
-    // Remove CSI (Control Sequence Introducer) sequences: ESC[...letter
-    return str.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+  // Filter out telnet option negotiation sequences (IAC commands)
+  // Telnet protocol uses IAC (0xFF) followed by command and option bytes
+  function filterTelnetOptions(input) {
+    let result = '';
+    let i = 0;
+    while (i < input.length) {
+      const code = input.charCodeAt(i);
+      // First IAC marks start of telnet option negotiation
+      if (code === 0xfffd) { // ignore every chars in this string
+        return result;
+      }
+
+      // Pass through everything else
+      result += input[i];
+      i++;
+    }
+
+    return result;
   }
 
   // Process incoming data, handling backspace characters
@@ -146,8 +160,6 @@
     }
   }
 
-  let displayContent = $derived(stripAnsi(terminalContent));
-
   // Display with cursor indicator
   let displayWithCursor = $derived.by(() => {
     const content = renderedContent;
@@ -229,9 +241,10 @@
         port,
         timeout: 5000,
         onData: (data) => {
-          processData(data);
+          const filteredData = filterTelnetOptions(data);
+          processData(filteredData);
           setTimeout(scrollToBottom, 0);
-          ondata?.({ data });
+          ondata?.({ data: filteredData });
         },
         onConnect: () => {
           connected = true;
