@@ -124,17 +124,8 @@
           }
         }
         i = j + 1;
-      } else if (code === 0x08) {
+      } else if (code === 0x08 || code === 0x7f) {
         // Backspace - move cursor back, delete previous character if any
-        if (cursorPos > 0) {
-          const before = renderedContent.slice(0, cursorPos - 1);
-          const after = renderedContent.slice(cursorPos);
-          renderedContent = before + after;
-          cursorPos--;
-        }
-        i++;
-      } else if (code === 0x7f) {
-        // DEL character
         if (cursorPos > 0) {
           const before = renderedContent.slice(0, cursorPos - 1);
           const after = renderedContent.slice(cursorPos);
