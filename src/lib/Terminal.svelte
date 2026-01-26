@@ -19,6 +19,10 @@
 
   let terminalContainer = $state();
   let terminalContent = $state('');
+  // Rendered content with backspaces processed
+  let renderedContent = $state('');
+  // Track cursor position for proper backspace handling
+  let cursorPos = $state(0);
   let connected = $state(false);
   let connecting = $state(false);
   let client = $state(null);
@@ -39,7 +43,123 @@
     return str.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
   }
 
+  // Process incoming data, handling backspace characters
+  function processData(data) {
+    terminalContent += data;
+
+    let i = 0;
+    while (i < data.length) {
+      const char = data[i];
+      const code = char.charCodeAt(0);
+
+      if (code === 0x1b && i + 1 < data.length && data[i + 1] === '[') {
+        // CSI sequence - parse it
+        let j = i + 2;
+        // Extract the parameter (digits before the final character)
+        let paramStart = j;
+        while (j < data.length && data[j] >= '0' && data[j] <= '9') {
+          j++;
+        }
+        // Get the numeric value (default is 1)
+        let param = 1;
+        if (j > paramStart) {
+          param = parseInt(data.substring(paramStart, j), 10) || 1;
+        }
+
+        // Final character determines the action
+        if (j < data.length) {
+          const finalChar = data[j];
+          const maxPos = renderedContent.length;
+
+          switch (finalChar) {
+            case 'D': // Cursor Left (CUU)
+              cursorPos = Math.max(0, cursorPos - param);
+              break;
+            case 'C': // Cursor Right (CUD)
+              cursorPos = Math.min(maxPos, cursorPos + param);
+              break;
+            case 'A': // Cursor Up (CUU)
+              // For simple line-based terminals, move back by param * 80 (approx)
+              // or just stay on same line - just move back param
+              cursorPos = Math.max(0, cursorPos - param);
+              break;
+            case 'B': // Cursor Down (CND)
+              cursorPos = Math.min(maxPos, cursorPos + param);
+              break;
+            case 'H': // Cursor Home (ECH to end of line) or CUP (position)
+              cursorPos = 0;
+              break;
+            case 'F': // Cursor End
+              cursorPos = maxPos;
+              break;
+            case 'K': // Erase in Line
+              // ESC[K clears from cursor to end of line
+              if (param === 0 || param === 2) {
+                // Keep content before cursor, remove after
+                renderedContent = renderedContent.slice(0, cursorPos);
+              }
+              break;
+            case 'J': // Erase in Display
+              if (param === 2 || param === 3) {
+                // Clear entire screen - keep content after cursor
+                renderedContent = renderedContent.slice(cursorPos);
+                cursorPos = 0;
+              }
+              break;
+            // Other sequences we don't handle - just skip
+          }
+        }
+        i = j + 1;
+      } else if (code === 0x08) {
+        // Backspace - move cursor back, delete previous character if any
+        if (cursorPos > 0) {
+          const before = renderedContent.slice(0, cursorPos - 1);
+          const after = renderedContent.slice(cursorPos);
+          renderedContent = before + after;
+          cursorPos--;
+        }
+        i++;
+      } else if (code === 0x7f) {
+        // DEL character
+        if (cursorPos > 0) {
+          const before = renderedContent.slice(0, cursorPos - 1);
+          const after = renderedContent.slice(cursorPos);
+          renderedContent = before + after;
+          cursorPos--;
+        }
+        i++;
+      } else if (code < 32 && code !== 0x0a) {
+        // Other control characters (except newline) - update cursor but don't display
+        if (code === 0x0d) {
+          // Carriage return - move cursor to end
+          cursorPos = renderedContent.length;
+        }
+        i++;
+      } else {
+        // Normal character - insert at cursor position
+        const before = renderedContent.slice(0, cursorPos);
+        const after = renderedContent.slice(cursorPos);
+        renderedContent = before + char + after;
+        cursorPos++;
+        i++;
+      }
+    }
+  }
+
   let displayContent = $derived(stripAnsi(terminalContent));
+
+  // Display with cursor indicator
+  let displayWithCursor = $derived.by(() => {
+    const content = renderedContent;
+    const pos = Math.min(cursorPos, content.length);
+    if (pos < content.length) {
+      // Replace the character at cursor position with cursor block
+      return content.slice(0, pos) + '\u2588' + content.slice(pos + 1);
+    } else {
+      // At end of content, append cursor
+      return content + '\u2588';
+    }
+  });
 
   onMount(() => {
     if (autoConnect) connect();
@@ -109,13 +229,14 @@
         port,
         timeout: 5000,
         onData: (data) => {
-          terminalContent += data;
+          processData(data);
           setTimeout(scrollToBottom, 0);
           ondata?.({ data });
         },
         onConnect: () => {
           connected = true;
           connecting = false;
+          cursorPos = 0;
           onconnect?.();
         },
         onDisconnect: () => {
@@ -147,6 +268,8 @@
 
   function clearTerminal() {
     terminalContent = '';
+    renderedContent = '';
+    cursorPos = 0;
     onclear?.();
   }
 
@@ -241,7 +364,7 @@
       font-size: {fontSize}px;
     "
   >
-    <pre class="whitespace-pre-wrap break-all m-0">{displayContent}</pre>
+    <pre class="whitespace-pre-wrap break-all m-0">{displayWithCursor}</pre>
   </div>
 
   <!-- Virtual keyboard -->
