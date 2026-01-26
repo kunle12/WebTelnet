@@ -57,7 +57,8 @@
     }
   }
 
-  const rows = [
+  // Module-level constant - keyboard layout
+  const KEYBOARD_ROWS = [
     // Row 1: Number row
     [
       { key: 'Escape', label: 'Esc', width: 'flex-1.25' },
@@ -135,7 +136,7 @@
 </script>
 
 <div class="virtual-keyboard bg-apple-gray border-t border-gray-300 p-2" role="application" aria-label="Virtual Keyboard">
-  {#each rows as row}
+  {#each KEYBOARD_ROWS as row}
     <div class="flex gap-1 mb-1.5">
       {#each row as key}
         <button
