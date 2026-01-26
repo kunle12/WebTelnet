@@ -29,6 +29,13 @@ The application enables browser-based telnet connections via a WebSocket proxy:
 Browser WebSocket --> Proxy Server --> Telnet Server
 ```
 
+### New Features (Recent Updates)
+
+- **Cursor Position Tracking**: Maintains cursor position for proper backspace and cursor movement
+- **Shift/Caps Lock Support**: Virtual keyboard now has full shift keys and caps lock toggle
+- **Telnet Option Filtering**: Removes IAC (0xFF) telnet option negotiation sequences from display
+- **ANSI Sequence Processing**: Handles CSI escape sequences for cursor movement and erase operations
+
 ---
 
 ## Architecture & Data Flow
@@ -41,8 +48,8 @@ webtelnet/
 │   ├── lib/
 │   │   ├── index.js           # Library entry point (exports all components)
 │   │   ├── telnet.js          # TelnetClient class (core business logic)
-│   │   ├── Terminal.svelte    # Terminal display & connection UI
-│   │   ├── VirtualKeyboard.svelte  # On-screen keyboard
+│   │   ├── Terminal.svelte    # Terminal display & connection UI with cursor tracking
+│   │   ├── VirtualKeyboard.svelte  # On-screen keyboard with shift/caps lock
 │   │   └── styles.css         # Global styles
 │   ├── App.svelte             # Demo application
 │   └── main.js                # Entry point
@@ -83,7 +90,7 @@ webtelnet/
 │         │                    │  onData callback  │<════════╛                │
 │         │                    │<───────────────────│                          │
 │         │                    │                    │                          │
-│         │                    │  update terminalContent                    │
+│         │                    │  processData() - cursor tracking            │
 │         │                    │                    │                          │
 │         │                    │  render ANSI-stripped content              │
 │         │                    │                    │                          │
@@ -171,13 +178,16 @@ webtelnet/
 | Right | `\x1b[C` |
 | Home | `\x1b[H` |
 | End | `\x1b[F` |
+| PageUp | `\x1b[5~` |
+| PageDown | `\x1b[6~` |
 | F1-F12 | `\x1bOP` through `\x1b[24~` |
+| Delete | `\x1b[3~` |
 
 ---
 
 ### 2. Terminal Component (`src/lib/Terminal.svelte`)
 
-**Purpose**: Main terminal UI component with connection controls, display rendering, and input handling.
+**Purpose**: Main terminal UI component with connection controls, display rendering, cursor tracking, and input handling.
 
 **Props (Svelte 5 Runes)**:
 
@@ -201,6 +211,8 @@ webtelnet/
 |-------|------|-------------|
 | `terminalContainer` | element | Reference to terminal DOM element |
 | `terminalContent` | string | All received data (includes ANSI codes) |
+| `renderedContent` | string | Processed content with backspaces applied |
+| `cursorPos` | number | Current cursor position (0-based) |
 | `connected` | boolean | Connection status |
 | `connecting` | boolean | Connecting in progress |
 | `client` | TelnetClient | Instance of TelnetClient |
@@ -211,7 +223,7 @@ webtelnet/
 | State | Description |
 |-------|-------------|
 | `currentTheme` | Theme colors object based on `theme` prop |
-| `displayContent` | Terminal content with ANSI sequences stripped |
+| `displayWithCursor` | Terminal content with cursor block indicator |
 
 **Theme System**:
 
@@ -224,18 +236,26 @@ const themes = {
 };
 ```
 
+**Cursor Tracking System**:
+
+The terminal maintains a cursor position that affects how data is processed:
+
+- **Normal characters**: Inserted at cursor position
+- **Backspace (0x08, 0x7f)**: Delete character before cursor
+- **CSI sequences**: Update cursor position based on escape codes
+
 **Lifecycle**:
 
 1. `onMount()`: Adds keyboard event listeners if `autoConnect` is true
 2. Connection state machine: `disconnected` → `connecting` → `connected` or `error`
-3. On data received: Appends to `terminalContent`, scrolls to bottom
+3. On data received: Appends to `terminalContent`, processes CSI sequences, updates cursor
 4. Cleanup: Removes keyboard listeners on unmount
 
 ---
 
 ### 3. VirtualKeyboard Component (`src/lib/VirtualKeyboard.svelte`)
 
-**Purpose**: On-screen keyboard for mobile/non-keyboard input.
+**Purpose**: On-screen keyboard for mobile/non-keyboard input with full keyboard layout.
 
 **Props**:
 
@@ -246,11 +266,21 @@ const themes = {
 
 **Keyboard Layout**:
 
-- **Full mode**: 4 rows (numbers + 3 rows letters)
-- **Compact mode**: 3 rows (letters only)
+- **Full mode**: 5 rows (numbers + 3 rows letters + arrow keys)
+- **Shift support**: Temporary shift via Shift keys, sticky until key press
+- **Caps Lock**: Toggle for permanent uppercase letters
 
-**Special Keys Row**:
-- Enter, Tab, Space, Backspace, Escape, Arrow keys
+**Special Features**:
+
+| Feature | Description |
+|---------|-------------|
+| Shift | Temporary shift (resets after key press) |
+| Caps Lock | Permanent toggle for uppercase |
+| Arrow Keys | Up, Down, Left, Right with navigation |
+| Escape | Sends ESC character |
+| Tab | Sends tab character |
+| Backspace | Sends 0x7f delete character |
+| Enter | Sends newline |
 
 ---
 
@@ -281,30 +311,87 @@ node proxy.js 8080 192.168.1.100 23
 
 ## Key Algorithms & Patterns
 
-### ANSI Escape Sequence Stripping
+### Telnet Option Filtering
 
-**Purpose**: Remove terminal control sequences for display while preserving content.
+**Purpose**: Remove IAC (0xFF) telnet option negotiation sequences from display.
 
 ```javascript
-// src/lib/Terminal.svelte:37-40
-function stripAnsi(str) {
-  // Remove CSI (Control Sequence Introducer) sequences: ESC[...letter
-  return str.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
+// src/lib/Terminal.svelte:42-58
+function filterTelnetOptions(input) {
+  let result = '';
+  let i = 0;
+  while (i < input.length) {
+    const code = input.charCodeAt(i);
+    // First IAC marks start of telnet option negotiation
+    if (code === 0xfffd) { // ignore every chars in this string
+      return result;
+    }
+    // Pass through everything else
+    result += input[i];
+    i++;
+  }
+  return result;
 }
 ```
 
-**How it works**:
-- Matches escape sequences starting with `\x1b[` (CSI)
-- Accepts digits and semicolons in the parameter section
-- Ends with a letter (parameter terminator)
-- Replaces with empty string
+### Cursor Position Tracking
+
+**Purpose**: Track cursor position for proper backspace and cursor movement.
+
+```javascript
+// src/lib/Terminal.svelte:60-161
+function processData(data) {
+  terminalContent += data;
+
+  let i = 0;
+  while (i < data.length) {
+    const char = data[i];
+    const code = char.charCodeAt(0);
+
+    if (code === 0x1b && i + 1 < data.length && data[i + 1] === '[') {
+      // CSI sequence - parse it
+      // ... parse parameter and final character
+      // Update cursorPos based on sequence type
+    } else if (code === 0x08 || code === 0x7f) {
+      // Backspace/DEL - delete at cursor position
+      if (cursorPos > 0) {
+        const before = renderedContent.slice(0, cursorPos - 1);
+        const after = renderedContent.slice(cursorPos);
+        renderedContent = before + after;
+        cursorPos--;
+      }
+    } else {
+      // Normal character - insert at cursor position
+      const before = renderedContent.slice(0, cursorPos);
+      const after = renderedContent.slice(cursorPos);
+      renderedContent = before + char + after;
+      cursorPos++;
+    }
+  }
+}
+```
+
+### CSI Sequence Processing
+
+**Purpose**: Handle ANSI escape sequences for cursor and display control.
+
+| Sequence | Action |
+|----------|--------|
+| `ESC[D` (Cursor Left) | Move cursor left by parameter |
+| `ESC[C` (Cursor Right) | Move cursor right by parameter |
+| `ESC[A` (Cursor Up) | Move cursor up by parameter |
+| `ESC[B` (Cursor Down) | Move cursor down by parameter |
+| `ESC[H` (Home) | Move cursor to position 0 |
+| `ESC[F` (End) | Move cursor to end |
+| `ESC[K` (Erase in Line) | Clear from cursor to end of line |
+| `ESC[2J` (Erase in Display) | Clear entire screen |
 
 ### Auto-Scroll to Bottom
 
 **Purpose**: Keep terminal scrolled to latest content.
 
 ```javascript
-// src/lib/Terminal.svelte:88-92
+// src/lib/Terminal.svelte:220-224
 function scrollToBottom() {
   if (terminalContainer) {
     terminalContainer.scrollTop = terminalContainer.scrollHeight;
@@ -362,7 +449,8 @@ onerror: (err) => {
 **Debug Steps**:
 1. Check if TextDecoder is working: `new TextDecoder('utf-8', { fatal: false })`
 2. Verify the proxy is forwarding raw bytes (not converting encoding)
-3. Check if ANSI sequences are being stripped: `console.log(stripAnsi(content))`
+3. Check if CSI sequences are being processed correctly
+4. Verify cursor position is within bounds
 
 #### 3. Keyboard Input Not Working
 
@@ -390,7 +478,17 @@ console.log('Key pressed:', e.key, 'code:', e.code);
 3. Check VirtualKeyboard `onKeyPress` callback is set
 4. Verify `handleVirtualKey` processes the key
 
-#### 5. Auto-Scroll Not Working
+#### 5. Cursor Not Tracking Properly
+
+**Symptoms**: Backspace removes wrong characters, cursor in wrong position
+
+**Debug Steps**:
+1. Check `cursorPos` state is being updated correctly
+2. Verify `processData` handles all CSI sequences
+3. Check for edge cases at cursor position 0
+4. Verify `displayWithCursor` uses correct position
+
+#### 6. Auto-Scroll Not Working
 
 **Symptoms**: Terminal doesn't scroll to new content
 
@@ -441,11 +539,28 @@ const themes = {
 };
 ```
 
+### Adding New CSI Sequences
+
+Edit `processData` function in `Terminal.svelte` to handle additional CSI sequences:
+
+```javascript
+// In processData switch statement
+switch (finalChar) {
+  case 'D': // Cursor Left
+    cursorPos = Math.max(0, cursorPos - param);
+    break;
+  // Add new sequence handling
+  case 'G': // Cursor Position (column)
+    cursorPos = Math.min(maxPos, param - 1);
+    break;
+}
+```
+
 ### Adding New Special Keys
 
 1. Add key mapping in `telnet.js` `sendSpecialKey` method
 2. Add key handling in `Terminal.svelte` `handleKeyDown` function
-3. Add key button in `VirtualKeyboard.svelte` `specialKeys` array
+3. Add key button in `VirtualKeyboard.svelte` `rows` array
 
 Example for Insert key:
 ```javascript
@@ -470,20 +585,6 @@ class CustomTelnetClient extends TelnetClient {
     console.log('Custom connection logic');
     super.connect(host, port);
   }
-}
-```
-
-### Custom ANSI Processing
-
-Modify `stripAnsi` function in `Terminal.svelte` to handle additional sequences:
-
-```javascript
-function stripAnsi(str) {
-  // Original CSI sequences
-  str = str.replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '');
-  // Add OSC (Operating System Command) sequences
-  str = str.replace(/\x1b\][0-9];[^\\]*(?:\x1b\\|\x07)/g, '');
-  return str;
 }
 ```
 
@@ -523,15 +624,14 @@ onData: (data) => {
 }
 ```
 
-### Issue: Double Enter Key on Connect
+### Issue: Cursor Position Out of Bounds
 
-**Problem**: Some telnet servers receive extra newline on connect.
+**Problem**: Cursor position becomes invalid after operations.
 
-**Solution**: Delay first input or handle in proxy:
+**Solution**: Always clamp cursor position:
 
 ```javascript
-// In proxy.js, don't send welcome message for telnet
-// Or in Terminal.svelte, wait for server prompt before allowing input
+cursorPos = Math.max(0, Math.min(cursorPos, renderedContent.length));
 ```
 
 ### Issue: WebSocket Binary Type Mismatch
@@ -545,6 +645,22 @@ this.ws = new WebSocket(wsUrl);
 this.ws.binaryType = 'arraybuffer';  // Required for binary data
 ```
 
+### Issue: Backspace Deletes Wrong Character
+
+**Problem**: Backspace doesn't delete at cursor position.
+
+**Solution**: Ensure cursor position is tracked correctly in `processData`:
+
+```javascript
+} else if (code === 0x08 || code === 0x7f) {
+  if (cursorPos > 0) {
+    const before = renderedContent.slice(0, cursorPos - 1);
+    const after = renderedContent.slice(cursorPos);
+    renderedContent = before + after;
+    cursorPos--;
+  }
+```
+
 ---
 
 ## Testing Checklist
@@ -553,9 +669,10 @@ When modifying code, verify:
 
 - [ ] Terminal connects to proxy successfully
 - [ ] Physical keyboard input is sent correctly
-- [ ] Virtual keyboard input works
+- [ ] Virtual keyboard input works with shift/caps lock
 - [ ] Special keys (arrows, F-keys) map correctly
-- [ ] ANSI sequences are stripped for display
+- [ ] CSI sequences are processed for cursor tracking
+- [ ] Backspace deletes characters at correct position
 - [ ] Auto-scroll works on new content
 - [ ] Theme switching works
 - [ ] Disconnect/reconnect works
@@ -577,7 +694,7 @@ node proxy.js      # Start WebSocket proxy
 ### Production Build
 
 ```bash
-npm run build      # Creates lib/ directory with .es.js and .umd.js
+npm run build      # Creates dist/ directory with .es.js and .umd.js
 npm run preview    # Preview production build
 ```
 

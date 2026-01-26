@@ -38,7 +38,14 @@ Node.js WebSocket-to-Telnet bridge. Bridges browser WebSocket connections to TCP
 ## Key Implementation Details
 
 - **Theme system**: Defined in `Terminal.svelte` as a `themes` object with `bg`, `text`, and `cursor` colors. Uses inline styles for dynamic theming.
-- **ANSI stripping**: The `stripAnsi()` function removes CSI escape sequences (`\x1b[...letter`) for display.
+- **Cursor position tracking**: Maintains `cursorPos` and `renderedContent` state for proper cursor-based editing (backspace, insert at cursor position).
+- **Telnet option filtering**: The `filterTelnetOptions()` function removes IAC (0xFF) negotiation sequences from received data.
+- **CSI sequence processing**: The `processData()` function handles ANSI escape sequences:
+  - Cursor movement: `D` (left), `C` (right), `A` (up), `B` (down), `H` (home), `F` (end)
+  - Erase in line: `K` (clear from cursor to end of line)
+  - Erase in display: `J` (clear screen)
+- **Backspace handling**: Both 0x08 (BS) and 0x7f (DEL) delete the previous character at cursor position.
+- **Delete key**: Sends `0x1b[3~` sequence.
 - **Svelte 5 patterns**: Uses runes (`$state`, `$derived`, `$props`) instead of options API.
 - **Binary data handling**: WebSocket uses `binaryType = 'arraybuffer'` with `TextDecoder` for UTF-8 decoding.
 

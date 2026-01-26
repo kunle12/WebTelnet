@@ -1,6 +1,6 @@
 # WebTelnet - Modular Svelte Virtual Telnet Terminal
 
-A minimalist, Apple-style virtual telnet terminal web application built with Svelte 5 and Tailwind CSS. Features an optional virtual keyboard and can be integrated as a module into other webapps.
+A minimalist, Apple-style virtual telnet terminal web application built with Svelte 5 and Tailwind CSS. Features an optional virtual keyboard with shift/caps lock support and can be integrated as a module into other webapps.
 
 ![WebTelnet Screenshot](docs/screenshot.png)
 
@@ -8,9 +8,10 @@ A minimalist, Apple-style virtual telnet terminal web application built with Sve
 
 - **Modular Design**: Components can be extracted and used independently
 - **Apple-Style UI**: Clean, minimalist design with flat colors
-- **Optional Virtual Keyboard**: On-screen keyboard with special key support
+- **Optional Virtual Keyboard**: On-screen keyboard with special key support, shift/caps lock
 - **Multiple Themes**: Dark, Light, Green, and Amber color schemes
-- **Environment Variables**: Configure target IP/port via environment
+- **Cursor Tracking**: Proper backspace and cursor movement handling
+- **Font Size Control**: Adjustable font size in the UI
 - **Responsive Design**: Works on desktop and mobile devices
 - **WebSocket Proxy**: Built-in Node.js proxy for telnet connections
 
@@ -159,7 +160,7 @@ client.connect();
 
 | Event | Description |
 |-------|-------------|
-| `onconnect` | Fired when connected `{ host, port }` |
+| `onconnect` | Fired when connected |
 | `ondisconnect` | Fired when disconnected |
 | `onerror` | Fired on error `{ error }` |
 | `ondata` | Fired when data received `{ data }` |
@@ -190,8 +191,9 @@ Switch themes using the dropdown in the header.
 
 | Key | Action |
 |-----|--------|
-| Enter | Send newline |
+| Enter | Send newline (`\r\n`) |
 | Backspace | Send backspace (0x7f) |
+| Delete | Send Delete (0x1b[3~) |
 | Tab | Send tab |
 | Escape | Send ESC (0x1b) |
 | Arrow keys | Send ANSI escape sequences |
@@ -203,8 +205,10 @@ Switch themes using the dropdown in the header.
 The virtual keyboard provides:
 
 - **Full mode**: Number row + letter rows + special keys
-- **Compact mode**: Letter rows only (toggle with `compact` prop)
+- **Shift and Caps Lock**: Full keyboard layout with shift keys and caps lock toggle
 - **Special keys**: Enter, Tab, Space, Backspace, Escape, Arrow keys
+- **Font size controls**: Adjustable font size (A-/A+ buttons)
+- **Clear terminal**: Clear button to reset terminal content
 
 ## Architecture
 
@@ -214,7 +218,7 @@ webtelnet/
 │   ├── lib/
 │   │   ├── index.js          # Library entry point
 │   │   ├── telnet.js         # TelnetClient class
-│   │   ├── Terminal.svelte   # Terminal component
+│   │   ├── Terminal.svelte   # Terminal component with cursor tracking
 │   │   ├── VirtualKeyboard.svelte
 │   │   └── styles.css
 │   ├── App.svelte            # Main demo app
@@ -235,6 +239,13 @@ Browser --> WebSocket --> proxy.js --> Telnet Server
    <----- WebSocket ---------+
          (responses)
 ```
+
+### Terminal Processing Features
+
+- **Cursor Position Tracking**: Maintains cursor position for proper backspace handling
+- **ANSI Escape Sequence Processing**: Handles cursor movement, erase in line/display
+- **Telnet Option Filtering**: Removes telnet option negotiation sequences from display
+- **Backspace Handling**: Properly deletes characters at cursor position
 
 ## Development
 
@@ -265,7 +276,7 @@ console.log(`[TelnetClient] Connecting to ws://${host}:${port}`);
 
 ### Adding Custom Themes
 
-Edit `src/lib/Terminal.svelte`:
+Edit `themes` object in `src/lib/Terminal.svelte`:
 
 ```javascript
 const themes = {
@@ -313,6 +324,11 @@ For structural styling, edit the Svelte components directly or override Tailwind
 1. Click on terminal area to focus
 2. Check if Caps Lock is on
 3. Try virtual keyboard as fallback
+
+### Backspace Not Working
+
+1. The terminal uses cursor position tracking - backspace deletes at cursor
+2. Some applications may expect different backspace behavior (0x7f vs 0x08)
 
 ## License
 
