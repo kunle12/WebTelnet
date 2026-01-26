@@ -1,5 +1,50 @@
 <script>
   let { compact = false, onKeyPress } = $props();
+  let shiftActive = $state(false);
+  let capsLockActive = $state(false);
+
+  function toggleShift() {
+    shiftActive = !shiftActive;
+  }
+
+  function toggleCapsLock() {
+    capsLockActive = !capsLockActive;
+  }
+
+  function isLetter(key) {
+    return /^[a-z]$/.test(key);
+  }
+
+  function getKeyLabel(key, label) {
+    if ((shiftActive || capsLockActive) && isLetter(key)) {
+      return label.toUpperCase();
+    }
+    return label;
+  }
+
+  function handleKeyPress(key) {
+    if (key === 'Shift') {
+      toggleShift();
+      return;
+    }
+
+    if (key === 'CapsLock') {
+      toggleCapsLock();
+      return;
+    }
+
+    if (!key || !onKeyPress) return;
+
+    const shouldUppercase = (shiftActive || capsLockActive) && isLetter(key);
+    const shouldResetShift = shiftActive && isLetter(key);
+    const finalKey = shouldUppercase ? key.toUpperCase() : key;
+
+    onKeyPress({ key: finalKey });
+
+    if (shouldResetShift) {
+      shiftActive = false;
+    }
+  }
 
   const rows = [
     // Row 1: Number row
@@ -38,7 +83,7 @@
     ],
     // Row 3: ASDF
     [
-      { key: 'CapsLock', label: 'CAPS', width: 'flex-1.75' },
+      { key: 'CapsLock', label: 'CAPS', width: 'flex-1.75', isCaps: true },
       { key: 'a', label: 'a', width: 'flex-1' },
       { key: 's', label: 's', width: 'flex-1' },
       { key: 'd', label: 'd', width: 'flex-1' },
@@ -54,7 +99,7 @@
     ],
     // Row 4: ZXCV
     [
-      { key: 'Shift', label: 'Shift', width: 'flex-2.25' },
+      { key: 'Shift', label: 'Shift', width: 'flex-2.25', isShift: true },
       { key: 'z', label: 'z', width: 'flex-1' },
       { key: 'x', label: 'x', width: 'flex-1' },
       { key: 'c', label: 'c', width: 'flex-1' },
@@ -65,7 +110,7 @@
       { key: ',', label: ',', width: 'flex-1' },
       { key: '.', label: '.', width: 'flex-1' },
       { key: '/', label: '/', width: 'flex-1' },
-      { key: 'Shift', label: 'Shift', width: 'flex-2.75' }
+      { key: 'Shift', label: 'Shift', width: 'flex-2.75', isShift: true }
     ],
     // Arrow keys and spacebar row
     [
@@ -76,12 +121,6 @@
       { key: 'Right', label: '→', width: 'w-20' },
     ]
   ];
-
-  function handleKeyPress(key) {
-    if (key && onKeyPress) {
-      onKeyPress({ key });
-    }
-  }
 </script>
 
 <div class="virtual-keyboard bg-apple-gray border-t border-gray-300 p-2" role="application" aria-label="Virtual Keyboard">
@@ -94,12 +133,14 @@
                  {key.key === 'Space' ? 'rounded-bl-md rounded-tl-md' : ''}
                  {key.key === 'Enter' ? 'rounded-br-md rounded-tr-md' : ''}
                  {key.key === 'Backspace' ? 'rounded-br-md rounded-tr-md' : ''}
-                 {key.key === 'Shift' && key.label === 'Shift' && key.width === 'flex-2.75' ? 'rounded-br-md rounded-tr-md' : ''}
-                 {key.key === 'Shift' && key.width === 'flex-2.25' ? 'rounded-bl-md rounded-tl-md' : ''}"
+                 {key.key === 'Shift' && key.width === 'flex-2.75' ? 'rounded-br-md rounded-tr-md' : ''}
+                 {key.key === 'Shift' && key.width === 'flex-2.25' ? 'rounded-bl-md rounded-tl-md' : ''}
+                 {shiftActive && key.isShift ? 'bg-gray-300' : ''}
+                 {capsLockActive && key.isCaps ? 'bg-gray-300' : ''}"
           onclick={() => handleKeyPress(key.key)}
           disabled={!key.key}
         >
-          {key.label}
+          {getKeyLabel(key.key, key.label)}
         </button>
       {/each}
     </div>
