@@ -35,6 +35,9 @@ Browser WebSocket --> Proxy Server --> Telnet Server
 - **Shift/Caps Lock Support**: Virtual keyboard now has full shift keys and caps lock toggle
 - **Telnet Option Filtering**: Removes IAC (0xFF) telnet option negotiation sequences from display
 - **ANSI Sequence Processing**: Handles CSI escape sequences for cursor movement and erase operations
+- **RTP Image Streaming**: Receive JPEG frames over RTP/UDP via WebSocket relay proxy
+- **ImageStreamClient**: WebSocket client class for binary JPEG frame reception
+- **ImageStreamViewer**: Configurable Svelte 5 component for JPEG display with theme support
 
 ---
 
@@ -46,87 +49,99 @@ Browser WebSocket --> Proxy Server --> Telnet Server
 webtelnet/
 ├── src/
 │   ├── lib/
-│   │   ├── index.js           # Library entry point (exports all components)
-│   │   ├── telnet.js          # TelnetClient class (core business logic)
-│   │   ├── Terminal.svelte    # Terminal display & connection UI with cursor tracking
-│   │   ├── VirtualKeyboard.svelte  # On-screen keyboard with shift/caps lock
-│   │   └── styles.css         # Global styles
-│   ├── App.svelte             # Demo application
-│   └── main.js                # Entry point
-├── proxy.js                   # WebSocket-to-Telnet proxy (Node.js)
-├── index.html                 # HTML template
-├── package.json               # Dependencies
-├── vite.config.js             # Vite bundler config
-├── tailwind.config.js         # Tailwind config
-└── DEVELOPMENT.md             # This file
+│   │   ├── index.js                 # Library entry point (exports all components)
+│   │   ├── telnet.js                # TelnetClient class (core business logic)
+│   │   ├── Terminal.svelte          # Terminal display & connection UI with cursor tracking
+│   │   ├── VirtualKeyboard.svelte   # On-screen keyboard with shift/caps lock
+│   │   ├── ImageStreamClient.js     # ImageStreamClient class (RTP relay WebSocket)
+│   │   ├── ImageStreamViewer.svelte # Image display component with theme/stats
+│   │   └── styles.css               # Global styles
+│   ├── App.svelte                   # Demo application
+│   └── main.js                      # Entry point
+├── proxy.js                         # WebSocket-to-Telnet proxy + RTP relay (Node.js)
+├── index.html                       # HTML template
+├── package.json                     # Dependencies
+├── vite.config.js                   # Vite bundler config
+├── tailwind.config.js               # Tailwind config
+└── DEVELOPMENT.md                   # This file
 ```
 
 ### Data Flow Diagram
 
 ```
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                              Browser Process                                 │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  ┌─────────────┐      ┌─────────────┐      ┌─────────────┐                 │
-│  │   App.svelte│      │ Terminal    │      │ TelnetClient│                 │
-│  │  (Demo App) │      │ .svelte     │      │  (lib)      │                 │
-│  └──────┬──────┘      └──────┬──────┘      └──────┬──────┘                 │
-│         │                    │                    │                          │
-│         │  props + events    │                    │                          │
-│         │───────────────────>│                    │                          │
-│         │                    │                    │                          │
-│         │                    │  new TelnetClient()                          │
-│         │                    │────────────────────>│                          │
-│         │                    │                    │                          │
-│         │                    │  client.connect()  │                          │
-│         │                    │───────────────────>│                          │
-│         │                    │                    │                          │
-│         │                    │  WebSocket: ws://host:port                  │
-│         │                    │═══════════════════════════════════════════>  │
-│         │                    │                    │         │                │
-│         │                    │                    │         │ WebSocket      │
-│         │                    │                    │         │                │
-│         │                    │  onData callback  │<════════╛                │
-│         │                    │<───────────────────│                          │
-│         │                    │                    │                          │
-│         │                    │  processData() - cursor tracking            │
-│         │                    │                    │                          │
-│         │                    │  render ANSI-stripped content              │
-│         │                    │                    │                          │
-│         └────────────────────┴────────────────────┴────────────────────────┘
-└─────────────────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│                                Browser Process                                       │
+├─────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                      │
+│  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌──────────────────┐           │
+│  │   App.svelte│  │ Terminal    │  │ TelnetClient│  │ImageStreamViewer │           │
+│  │  (Demo App) │  │ .svelte     │  │  (lib)      │  │   (lib)          │           │
+│  └──────┬──────┘  └──────┬──────┘  └──────┬──────┘  └────────┬─────────┘           │
+│         │                │                │                   │                     │
+│         │  props+events  │                │                   │                     │
+│         │───────────────>│                │                   │                     │
+│         │                │                │                   │                     │
+│         │                │  new Telnet   │                   │                     │
+│         │                │  Client()     │                   │                     │
+│         │                │──────────────>│                   │                     │
+│         │                │                │                   │                     │
+│         │                │  client.      │                   │                     │
+│         │                │  connect()    │                   │                     │
+│         │                │──────────────>│                   │                     │
+│         │                │                │                   │                     │
+│         │                │  WebSocket    │                   │                     │
+│         │                │ ws://h:p      │                   │                     │
+│         │                │══════════════════════════════>    │                     │
+│         │                │                │                   │                     │
+│         │                │  onData cb   │                   │                     │
+│         │                │<═══════════════│                   │                     │
+│         │                │                │                   │                     │
+│         │                │  processData  │                   │  new ImageStream    │
+│         │                │  cursor track │                   │  Client()           │
+│         │                │                │                   │─────────────────>  │
+│         │                │  render ANSI  │                   │                    │
+│         │                │                │                   │  client.connect()  │
+│         │                │                │                   │─────────────────>  │
+│         │                │                │                   │                    │
+│         │                │                │                   │  WebSocket         │
+│         │                │                │                   │ ws://h:p           │
+│         │                │                │                   │══════════════════> │
+│         │                │                │                   │                    │
+│         │                │                │                   │  onData cb (JPEG) │
+│         │                │                │                   │<═══════════════════│
+│         │                │                │                   │                    │
+│         │                │                │                   │  handleFrame()     │
+│         │                │                │                   │  blob URL → <img>  │
+│         │                │                │                   │                    │
+│         └────────────────┴────────────────┴───────────────────┴────────────────────┘
+└─────────────────────────────────────────────────────────────────────────────────────┘
                                       │
-                                      │ WebSocket
-                                      ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                          proxy.js (Node.js)                                 │
-├─────────────────────────────────────────────────────────────────────────────┤
-│                                                                              │
-│  WebSocketServer (ws)                          Net.Socket (TCP)             │
-│         │                                               │                   │
-│         │  ws.on('message')                            │                   │
-│         │<─────────────────────────────────────────────│                   │
-│         │                                              │                   │
-│         │─────────────────────────────────────────────>│ telnetSocket.write│
-│         │                                              │                   │
-│         │              createConnection()              │                   │
-│         │<─────────────────────────────────────────────│                   │
-│         │                                              │                   │
-│         │─────────────────────────────────────────────>│ telnetSocket.on   │
-│         │              telnetSocket.on('data')         │('data')           │
-│         │<─────────────────────────────────────────────│                   │
-│         │                                              │                   │
-│         │              ws.send(data)                   │                   │
-│         │─────────────────────────────────────────────>│                   │
-│                                                                              │
-└─────────────────────────────────────────────────────────────────────────────┘
-                                      │
-                                      │ TCP Socket
-                                      ▼
-┌─────────────────────────────────────────────────────────────────────────────┐
-│                         External Telnet Server                              │
-└─────────────────────────────────────────────────────────────────────────────┘
+                                      │ WebSocket (telnet)  │  WebSocket (image)
+                                      ▼                      ▼
+┌─────────────────────────────────────────────────────────────────────────────────────┐
+│                              proxy.js (Node.js)                                       │
+├─────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                      │
+│  ┌────────────────────────────┐     ┌────────────────┐     ┌──────────────────┐     │
+│  │   WebSocketServer (ws)     │     │ Net.Socket TCP │     │  dgram UDP       │     │
+│  │                            │     │                 │     │                  │     │
+│  │  ws.on('message')          │     │ telnetSocket    │     │  udp.on('message')│    │
+│  │  (text: subscribe:image)  │     │ .write(data)    │     │  parseRTPHeader() │    │
+│  │                            │     │                 │     │                  │     │
+│  │  ws.send(jpeg_buffer)     │     │ telnetSocket    │     │  forward JPEG    │     │
+│  │  (binary to subscribers)  │     │ .on('data')     │     │  to ws clients    │     │
+│  │                            │     │                 │     │                  │     │
+│  │  ws.send(telnet_data)     │     │ createConnection│     │  bind(RTP_PORT)   │     │
+│  │                            │     │                 │     │                  │     │
+│  └────────────────────────────┘     └────────────────┘     └──────────────────┘     │
+│                                                                                      │
+│                                    │ TCP Socket              │ UDP Socket            │
+│                                    ▼                          ▼                      │
+│                          ┌──────────────────────┐   ┌──────────────────────┐         │
+│                          │   Telnet Server      │   │  PyRIDE/CCRTP Source │         │
+│                          │   (external)         │   │  (UDP port 35210)   │         │
+│                          └──────────────────────┘   └──────────────────────┘         │
+└─────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
@@ -284,9 +299,115 @@ The terminal maintains a cursor position that affects how data is processed:
 
 ---
 
-### 4. Proxy Server (`proxy.js`)
+### 4. ImageStreamClient (`src/lib/ImageStreamClient.js`)
 
-**Purpose**: Bridges WebSocket connections from browser to TCP telnet servers.
+**Purpose**: WebSocket client class for receiving binary JPEG frames from the RTP relay proxy.
+
+**Key Properties**:
+```javascript
+{
+  host: string,           // Relay host
+  port: number,           // Relay port
+  timeout: number,        // Connection timeout (ms)
+  onData: function,       // Called with binary JPEG ArrayBuffer
+  onConnect: function,    // Called when connected
+  onDisconnect: function, // Called when disconnected
+  onError: function,      // Called on error
+  ws: WebSocket,          // Internal WebSocket instance
+  connected: boolean      // Connection status
+}
+```
+
+**Key Methods**:
+
+| Method | Description |
+|--------|-------------|
+| `connect(host, port)` | Establishes WebSocket connection to relay |
+| `send(message)` | Sends text message (e.g. `subscribe:image`) |
+| `disconnect()` | Closes WebSocket connection |
+| `isConnected()` | Returns connection status |
+
+**Data Flow**:
+1. Client connects to relay WebSocket
+2. Sends `subscribe:image` to request image stream
+3. Receives binary messages containing raw JPEG data
+4. Each message is a complete JPEG frame (no fragmentation)
+
+---
+
+### 5. ImageStreamViewer Component (`src/lib/ImageStreamViewer.svelte`)
+
+**Purpose**: Configurable UI component that receives and displays JPEG frames from an RTP relay proxy.
+
+**Props (Svelte 5 Runes)**:
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `host` | string | `'localhost'` | WebSocket relay host |
+| `port` | number | `8081` | WebSocket relay port |
+| `autoConnect` | boolean | `false` | Auto-connect on mount |
+| `theme` | string | `'dark'` | Theme name |
+| `width` | string/number | undefined | Fixed width (e.g. `'640px'` or `640`) |
+| `height` | string/number | undefined | Fixed height (e.g. `'480px'` or `480`) |
+| `fit` | string | `'contain'` | CSS object-fit (`contain`, `cover`, `fill`) |
+| `showStats` | boolean | `false` | Show FPS/frame count overlay |
+| `showControls` | boolean | `false` | Show Connect/Disconnect buttons |
+| `onconnect` | function | undefined | Connect event callback |
+| `ondisconnect` | function | undefined | Disconnect event callback |
+| `onerror` | function | undefined | Error event callback |
+| `onframe` | function | undefined | Frame received callback `{ frameCount, fps, blob }` |
+
+**Internal State** (using `$state`):
+
+| State | Type | Description |
+|-------|------|-------------|
+| `container` | element | Reference to component DOM element |
+| `connected` | boolean | Connection status |
+| `connecting` | boolean | Connecting in progress |
+| `client` | ImageStreamClient | Instance of ImageStreamClient |
+| `currentImageUrl` | string | Blob URL for current JPEG frame |
+| `prevImageUrl` | string | Previous blob URL (for cleanup) |
+| `frameCount` | number | Total frames received |
+| `lastFrameTime` | number | Timestamp of last frame |
+| `fps` | number | Frames per second (smoothed) |
+
+**Derived State** (using `$derived`):
+
+| State | Description |
+|-------|-------------|
+| `currentTheme` | Theme colors object based on `theme` prop |
+| `containerStyle` | Inline style for container background |
+| `imgStyle` | Inline style for img sizing and object-fit |
+| `fpsText` | Formatted FPS string |
+
+**Theme System** (extends existing pattern):
+```javascript
+const themes = {
+  dark:  { bg: '#1d1d1f', text: '#f5f5f7', overlay: 'rgba(0,0,0,0.6)' },
+  light: { bg: '#f5f5f7', text: '#1d1d1f', overlay: 'rgba(0,0,0,0.3)' },
+  green: { bg: '#0a0a0a', text: '#34c759', overlay: 'rgba(0,0,0,0.6)' },
+  amber: { bg: '#1a1a1a', text: '#ffb300', overlay: 'rgba(0,0,0,0.6)' }
+};
+```
+
+**Image Rendering Strategy**:
+- Receives binary ArrayBuffer from WebSocket
+- Creates `Blob([data], { type: 'image/jpeg' })`
+- Generates blob URL via `URL.createObjectURL(blob)`
+- Assigns to `<img src=...>` for native browser JPEG decoding
+- Revokes previous blob URL to prevent memory leaks
+- Uses CSS `object-fit` for configurable display sizing
+
+**Lifecycle**:
+1. `onMount()`: Auto-connects if `autoConnect` is true
+2. On binary message: Creates blob URL, swaps image, revokes old URL
+3. On unmount: Revokes any remaining blob URLs
+
+---
+
+### 6. Proxy Server (`proxy.js`)
+
+**Purpose**: Bridges WebSocket connections from browser to TCP telnet servers, and optionally relays RTP/UDP JPEG streams.
 
 **Usage**:
 
@@ -297,15 +418,42 @@ node proxy.js
 # Custom ports
 node proxy.js 8080 192.168.1.100 23
 
-# Arguments: [wsPort] [telnetHost] [telnetPort]
+# With RTP image relay (listens on UDP port 35210)
+node proxy.js --rtp-port 35210
+
+# Custom RTP payload type
+node proxy.js --rtp-port 35210 --payload-type 101
+
+# Arguments:
+#   Positional: [wsPort] [telnetHost] [telnetPort]
+#   Named:      --rtp-port <port> [--payload-type <pt>]
 ```
 
-**Key Logic**:
-
+**Key Logic** (Telnet):
 1. Creates WebSocketServer on specified port
 2. On client connection: creates TCP connection to telnet server
 3. Forwards data bidirectionally (WebSocket ↔ TCP)
 4. Logs all traffic with direction indicators
+
+**Key Logic** (RTP Relay):
+1. Creates UDP socket on specified port (default 35210)
+2. On UDP message: parses RTP header (RFC 3550)
+3. Validates payload type (default 101)
+4. Extracts JPEG payload (after RTP header, CSRC list, extension)
+5. Forwards payload as binary WebSocket message to all subscribed clients
+6. Clients subscribe by sending `subscribe:image` text message
+
+**RTP Header Parsing** (RFC 3550):
+```
+Byte 0:   V(2) P(1) X(1) CC(4)
+Byte 1:   M(1) PT(7)
+Byte 2-3: Sequence number (16)
+Byte 4-7: Timestamp (32)
+Byte 8-11: SSRC (32)
+After 12-byte header: CSRC list (CC * 4 bytes) if CC > 0
+After CSRC: Extension header if X=1
+Remainder: Payload (JPEG data)
+```
 
 ---
 
@@ -588,6 +736,49 @@ class CustomTelnetClient extends TelnetClient {
 }
 ```
 
+### Adding Custom Image Themes
+
+Edit `themes` object in `ImageStreamViewer.svelte`:
+
+```javascript
+const themes = {
+  dark:  { bg: '#1d1d1f', text: '#f5f5f7', overlay: 'rgba(0,0,0,0.6)' },
+  // Add new theme
+  nord:  { bg: '#2e3440', text: '#d8dee9', overlay: 'rgba(0,0,0,0.6)' }
+};
+```
+
+### Custom RTP Payload Type
+
+Change the payload type in `proxy.js`:
+
+```bash
+node proxy.js --rtp-port 35210 --payload-type 112
+```
+
+Or subclass `ImageStreamClient` to validate custom payload metadata:
+
+```javascript
+import { ImageStreamClient } from './ImageStreamClient.js';
+
+class CustomImageStreamClient extends ImageStreamClient {
+  // Custom binary data handling
+}
+```
+
+### Custom Image Frame Processing
+
+Override `handleFrame` in `ImageStreamViewer.svelte` via the `onframe` callback:
+
+```svelte
+<ImageStreamViewer
+  onframe={({ frameCount, fps, blob }) => {
+    console.log(`Frame ${frameCount}: ${fps.toFixed(1)} FPS`);
+    // Custom processing before display
+  }}
+/>
+```
+
 ---
 
 ## Common Issues & Solutions
@@ -667,6 +858,7 @@ this.ws.binaryType = 'arraybuffer';  // Required for binary data
 
 When modifying code, verify:
 
+### Telnet Terminal
 - [ ] Terminal connects to proxy successfully
 - [ ] Physical keyboard input is sent correctly
 - [ ] Virtual keyboard input works with shift/caps lock
@@ -679,6 +871,20 @@ When modifying code, verify:
 - [ ] Proxy forwards data bidirectionally
 - [ ] No memory leaks (event listeners cleaned up)
 - [ ] Responsive design on mobile
+
+### RTP Image Streaming
+- [ ] ImageStreamClient connects to relay successfully
+- [ ] Binary JPEG frames are received via onData callback
+- [ ] ImageStreamViewer displays frames via blob URL
+- [ ] Blob URLs are properly revoked on frame swap
+- [ ] FPS counter updates correctly
+- [ ] Theme switching works (background, overlay, text)
+- [ ] Object-fit (contain/cover/fill) works correctly
+- [ ] Subscribe/unsubscribe commands work
+- [ ] RTP relay proxy parses header correctly
+- [ ] RTP relay proxy validates payload type
+- [ ] Proxy forwards JPEG to all subscribed clients
+- [ ] No memory leaks (blob URLs cleaned up on unmount)
 
 ---
 
@@ -701,10 +907,21 @@ npm run preview    # Preview production build
 ### Deploy Proxy
 
 ```bash
-# On server
+# On server - telnet only
 node proxy.js 8080 telnet.example.com 23
 
+# On server - telnet + RTP image relay
+node proxy.js 8080 telnet.example.com 23 --rtp-port 35210
+
 # Use systemd or PM2 for production
+```
+
+### RTP Relay Only (no telnet)
+
+```bash
+# Start proxy with only RTP relay, no telnet connection needed
+node proxy.js --rtp-port 35210
+# WebSocket connects on port 8080, clients subscribe for images
 ```
 
 ---

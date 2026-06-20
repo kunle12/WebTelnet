@@ -7,7 +7,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "proxy": "node proxy.js",
-    "proxy:custom": "node proxy.js"
+    "proxy:custom": "node proxy.js",
+    "proxy:rtp": "node proxy.js --rtp-port 35210"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^5.0.0",

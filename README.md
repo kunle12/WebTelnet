@@ -1,6 +1,6 @@
 # WebTelnet - Modular Svelte Virtual Telnet Terminal
 
-A minimalist, Apple-style virtual telnet terminal web application built with Svelte 5 and Tailwind CSS. Features an optional virtual keyboard with shift/caps lock support and can be integrated as a module into other webapps.
+A minimalist, Apple-style virtual telnet terminal web application built with Svelte 5 and Tailwind CSS. Features an optional virtual keyboard with shift/caps lock support and RTP image streaming capabilities, all integrable as a module into other webapps.
 
 ![WebTelnet Screenshot](docs/screenshot.png)
 
@@ -14,6 +14,7 @@ A minimalist, Apple-style virtual telnet terminal web application built with Sve
 - **Font Size Control**: Adjustable font size in the UI
 - **Responsive Design**: Works on desktop and mobile devices
 - **WebSocket Proxy**: Built-in Node.js proxy for telnet connections
+- **RTP Image Streaming**: Receive and display JPEG frames streamed via RTP/UDP (CCRTP protocol)
 
 ## Quick Start
 
@@ -67,7 +68,7 @@ node proxy.js 8080 your-telnet-server-ip 23
 
 ### Using the Proxy Server
 
-The `proxy.js` script bridges WebSocket connections from the browser to TCP telnet servers:
+The `proxy.js` script bridges WebSocket connections from the browser to TCP telnet servers, and optionally listens for RTP/UDP image streams:
 
 ```bash
 # Connect to a local telnet server
@@ -76,10 +77,20 @@ node proxy.js
 # Connect to a remote telnet server on custom port
 node proxy.js 8080 192.168.1.100 23
 
-# Usage: node proxy.js [wsPort] [telnetHost] [telnetPort]
+# Start with RTP image relay (listens for JPEG frames on UDP port 35210)
+node proxy.js --rtp-port 35210
+
+# Custom RTP payload type
+node proxy.js --rtp-port 35210 --payload-type 101
+
+# Usage:
+#   Positional:  node proxy.js [wsPort] [telnetHost] [telnetPort]
+#   Named:       node proxy.js --rtp-port <port> [--payload-type <pt>]
 # - wsPort: Port for WebSocket server (default: 8080)
 # - telnetHost: Target telnet server (default: localhost)
 # - telnetPort: Target telnet port (default: 23)
+# - rtpPort: UDP port for RTP image stream (default: 35210)
+# - payloadType: RTP payload type to accept (default: 101)
 ```
 
 ### Environment Variables
@@ -104,15 +115,14 @@ WebTelnet can be imported as a library into other Svelte applications.
 ### Import Individual Components
 
 ```javascript
-import { TelnetClient, Terminal, VirtualKeyboard } from 'webtelnet';
+import { TelnetClient, Terminal, VirtualKeyboard, ImageStreamClient, ImageStreamViewer } from 'webtelnet';
 ```
 
-### Use in Your Svelte App
+### Use Terminal in Your Svelte App
 
 ```svelte
 <script>
   import { Terminal } from 'webtelnet';
-  import VirtualKeyboard from 'webtelnet/VirtualKeyboard.svelte';
 </script>
 
 <Terminal
@@ -124,6 +134,26 @@ import { TelnetClient, Terminal, VirtualKeyboard } from 'webtelnet';
   ondisconnect={() => console.log('Disconnected!')}
   onerror={(e) => console.error(e)}
   ondata={(e) => console.log('Data:', e.data)}
+/>
+```
+
+### Use ImageStreamViewer in Your Svelte App
+
+```svelte
+<script>
+  import { ImageStreamViewer } from 'webtelnet';
+</script>
+
+<ImageStreamViewer
+  host="localhost"
+  port={8080}
+  autoConnect={true}
+  theme="dark"
+  width="640px"
+  height="480px"
+  fit="contain"
+  showStats={true}
+  showControls={true}
 />
 ```
 
@@ -139,6 +169,28 @@ const client = new TelnetClient({
   onConnect: () => console.log('Connected!'),
   onDisconnect: () => console.log('Disconnected!'),
   onError: (error) => console.error('Error:', error)
+});
+
+client.connect();
+```
+
+### Direct ImageStreamClient Usage
+
+```javascript
+import { ImageStreamClient } from 'webtelnet';
+
+const client = new ImageStreamClient({
+  host: 'localhost',
+  port: 8080,
+  onData: (jpegData) => {
+    // jpegData is an ArrayBuffer containing a JPEG frame
+    const blob = new Blob([jpegData], { type: 'image/jpeg' });
+    const url = URL.createObjectURL(blob);
+    // display in <img> tag
+  },
+  onConnect: () => console.log('Connected to image relay!'),
+  onDisconnect: () => console.log('Disconnected'),
+  onError: (err) => console.error('Error:', err)
 });
 
 client.connect();
@@ -173,6 +225,50 @@ client.connect();
 |------|------|---------|-------------|
 | `compact` | boolean | `false` | Compact mode without number row |
 | `onKeyPress` | function | undefined | Callback receiving `{ key }` |
+
+### ImageStreamViewer Component
+
+| Prop | Type | Default | Description |
+|------|------|---------|-------------|
+| `host` | string | `'localhost'` | WebSocket relay host |
+| `port` | number | `8081` | WebSocket relay port |
+| `autoConnect` | boolean | `false` | Auto-connect on mount |
+| `theme` | string | `'dark'` | Theme (dark/light/green/amber) |
+| `width` | string/number | undefined | Fixed width (e.g. `'640px'` or `640`) |
+| `height` | string/number | undefined | Fixed height (e.g. `'480px'` or `480`) |
+| `fit` | string | `'contain'` | CSS object-fit (`contain`, `cover`, `fill`) |
+| `showStats` | boolean | `false` | Show FPS/frame count overlay |
+| `showControls` | boolean | `false` | Show Connect/Disconnect buttons |
+
+### ImageStreamViewer Events
+
+| Event | Description |
+|-------|-------------|
+| `onconnect` | Fired when connected to relay |
+| `ondisconnect` | Fired when disconnected |
+| `onerror` | Fired on error `{ error }` |
+| `onframe` | Fired on each received frame `{ frameCount, fps, blob }` |
+
+### ImageStreamClient
+
+| Method | Description |
+|--------|-------------|
+| `connect(host, port)` | Connect to the RTP relay WebSocket |
+| `send(message)` | Send a text message (e.g. `subscribe:image`) |
+| `disconnect()` | Close the connection |
+| `isConnected()` | Returns connection status |
+
+### ImageStreamClient Options
+
+| Option | Type | Default | Description |
+|--------|------|---------|-------------|
+| `host` | string | `'localhost'` | Relay host |
+| `port` | number | `8081` | Relay port |
+| `timeout` | number | `5000` | Connection timeout |
+| `onData` | function | noop | Called with binary JPEG ArrayBuffer |
+| `onConnect` | function | noop | Called on connect |
+| `onDisconnect` | function | noop | Called on disconnect |
+| `onError` | function | noop | Called on error |
 
 ## Themes
 
@@ -210,20 +306,60 @@ The virtual keyboard provides:
 - **Font size controls**: Adjustable font size (A-/A+ buttons)
 - **Clear terminal**: Clear button to reset terminal content
 
+## RTP Image Streaming
+
+WebTelnet can receive and display JPEG image frames streamed over RTP/UDP, compatible with the CCRTP protocol used by [PyRIDE](https://github.com/anomalco/pyride).
+
+### Architecture
+
+```
+Camera/ROS2 → PyRIDE DeviceController → RTP/UDP (JPEG payload, PT=101)
+    ↓
+proxy.js (UDP listener) → parses RTP header, extracts JPEG payload
+    ↓ WebSocket (binary)
+ImageStreamViewer.svelte → renders JPEG via <img> blob URL
+```
+
+### Protocol Details
+
+| Aspect | Detail |
+|-------|--------|
+| **Transport** | UDP (IPv4) |
+| **RTP payload type** | Dynamic, default `101` (configurable) |
+| **Clock rate** | 90000 Hz |
+| **JPEG encoding** | Standard JPEG (libjpeg-compressed) |
+| **RTP timestamp** | Monotonically incrementing counter |
+| **Fragmentation** | None — each JPEG frame is one RTP packet |
+
+The proxy listens for RTP packets on a configurable UDP port (default `35210`, matching PyRIDE's `PYRIDE_VIDEO_STREAM_BASE_PORT`), parses the 12-byte RTP header, and forwards the raw JPEG payload as a binary WebSocket message to all subscribed clients.
+
+### Proxy Commands
+
+Clients subscribe to the image stream by sending a text message:
+
+```
+subscribe:image    → Start receiving JPEG frames
+unsubscribe:image  → Stop receiving frames
+ack:subscribed     → Proxy acknowledgment
+ack:unsubscribed   → Proxy acknowledgment
+```
+
 ## Architecture
 
 ```
 webtelnet/
 ├── src/
 │   ├── lib/
-│   │   ├── index.js          # Library entry point
-│   │   ├── telnet.js         # TelnetClient class
-│   │   ├── Terminal.svelte   # Terminal component with cursor tracking
-│   │   ├── VirtualKeyboard.svelte
-│   │   └── styles.css
-│   ├── App.svelte            # Main demo app
+│   │   ├── index.js                 # Library entry point
+│   │   ├── telnet.js                # TelnetClient class
+│   │   ├── Terminal.svelte          # Terminal component with cursor tracking
+│   │   ├── VirtualKeyboard.svelte   # On-screen keyboard
+│   │   ├── ImageStreamClient.js     # RTP image stream WebSocket client
+│   │   ├── ImageStreamViewer.svelte # JPEG frame display component
+│   │   └── styles.css               # Global styles
+│   ├── App.svelte                   # Main demo app
 │   └── main.js
-├── proxy.js                  # WebSocket-to-Telnet proxy
+├── proxy.js                         # WebSocket-to-Telnet proxy + RTP relay
 ├── index.html
 ├── package.json
 ├── vite.config.js
@@ -237,15 +373,13 @@ webtelnet/
 Browser --> WebSocket --> proxy.js --> Telnet Server
    |                         |
    <----- WebSocket ---------+
-         (responses)
+         (telnet responses)
+
+Browser --> WebSocket --> proxy.js --> UDP RTP listener
+   |                         |
+   <--- binary JPEG ---------+
+        (via subscribe:image)
 ```
-
-### Terminal Processing Features
-
-- **Cursor Position Tracking**: Maintains cursor position for proper backspace handling
-- **ANSI Escape Sequence Processing**: Handles cursor movement, erase in line/display
-- **Telnet Option Filtering**: Removes telnet option negotiation sequences from display
-- **Backspace Handling**: Properly deletes characters at cursor position
 
 ## Development
 
@@ -330,6 +464,14 @@ For structural styling, edit the Svelte components directly or override Tailwind
 1. The terminal uses cursor position tracking - backspace deletes at cursor
 2. Some applications may expect different backspace behavior (0x7f vs 0x08)
 
+### No Image Frames Received
+
+1. Ensure proxy is running with `--rtp-port` flag
+2. Verify the RTP source is sending to the correct UDP port
+3. Check payload type matches (`--payload-type 101`)
+4. Confirm browser sent `subscribe:image` message
+5. Check proxy console for UDP packet logs
+
 ## License
 
 MIT
@@ -347,3 +489,4 @@ Built with:
 - [Svelte 5](https://svelte.dev/)
 - [Tailwind CSS](https://tailwindcss.com/)
 - [Vite](https://vitejs.dev/)
+- [ccRTP](https://www.gnu.org/software/ccrtp/) (reference protocol)
