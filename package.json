@@ -20,5 +20,8 @@
   },
   "dependencies": {
     "ws": "^8.18.0"
+  },
+  "overrides": {
+    "postcss-selector-parser": "^7.1.6"
   }
 }
